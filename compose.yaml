@@ -1,0 +1,62 @@
+name: mailora
+services:
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: dbowner
+      MONGO_INITDB_ROOT_PASSWORD: ${DB_ADMIN_PASSWORD:?run setup and specify --env-file backend/.env}
+      DB_PASSWORD: ${DB_PASSWORD:?missing database password}
+    volumes:
+      - db:/data/db
+      - ./scripts/init-mongo.js:/docker-entrypoint-initdb.d/10-user.js:ro
+    networks: [store]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping:1}).ok"]
+      interval: 10s
+      timeout: 8s
+      retries: 15
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 90s
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      APP_ORIGIN: ${APP_ORIGIN:?HTTPS origin required}
+      TRUST_PROXY: "1"
+      MONGODB_URI: mongodb://mailora:${DB_PASSWORD}@mongo:27017/mailora?authSource=mailora
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?missing encryption key}
+      SETUP_TOKEN: ${SETUP_TOKEN:?missing setup token}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      SYNC_SECONDS: ${SYNC_SECONDS:-60}
+    networks: [store,web]
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls:/data
+      - config:/config
+    networks: [web]
+networks:
+  store:
+    internal: true
+  web: {}
+volumes:
+  db: {}
+  tls: {}
+  config: {}
